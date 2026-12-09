@@ -1,0 +1,55 @@
+# Build context of tools/docker/Dockerfile.fork (docker reads this list because the Dockerfile is named with -f).
+# Keep: engine/ (the engine's SOURCE and the vendored ggml / gguf-py), terminal/ (the server, tools, data, requirements),
+# tools/docker/ (the entry point). Everything generated or downloaded stays out: it is made in the image or lives in the /models volume.
+.git
+.github
+app
+assets
+bench
+docs
+notices
+supertool
+
+# local Python environments and caches
+.venv/
+**/.venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+**/.pytest_cache/
+
+# built engines, packs and model files of a source checkout (never part of a build)
+/terminal/engine/
+/terminal/engine-sycl/
+/terminal/engine-cuda12/
+/terminal/tests/
+/terminal/bench/
+/terminal/crates/
+/terminal/ref/
+/engine-sycl/
+/engine-cuda12/
+/build/
+/build*/
+/dist/
+/packs/
+/mtp/
+/models/
+/qwen4-gsq/
+/Strata-data/
+/data/
+*.gguf
+*.strata
+*.safetensors
+*.pack
+*.done
+*.log
+strata-*.json
+strata-*.txt
+run-*.sh
+run-*.bat
+
+# the user's own compose files beside the samples
+.env
+docker-compose.yml
+docker-compose.override.yml

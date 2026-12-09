@@ -1,0 +1,127 @@
+# Strata, the alesha-pro / tekgnosis-net FORK, built from source for NVIDIA cards (CUDA 12.8, sm_86 to sm_120).
+#
+# This image follows the fork's README Quick Start, not upstream's Terminal launcher (tools/docker/Dockerfile and
+# Dockerfile.src stay as upstream ships them):
+#
+#   1. compile `strata` with the fork's Qwen4 shape (-DSTRATA_GEOMETRY=q4_lite -DSTRATA_WINDOW_MAX_T=64) and the CPU
+#      picture reader `strata-vision` (0 MiB VRAM);
+#   2. on the FIRST START, and only when the files are not already in the /models volume, download the turnkey
+#      GSQ-RCO pack from Hugging Face, split the trunk and build the expert pack (tools/docker/fork-entrypoint.sh);
+#   3. serve with terminal/serve/server.py --engine strata --config <the pack's config>.
+#
+# Build (from the repository root; the ignore list is tools/docker/Dockerfile.fork.dockerignore):
+#
+#   docker build -f tools/docker/Dockerfile.fork -t strata:fork .                       # sm_86 + sm_89 + sm_120
+#   docker build -f tools/docker/Dockerfile.fork -t strata:fork --build-arg CUDA_ARCHITECTURES=86 .   # one card: faster
+#
+# Run: docs/DOCKER_FORK.md, or `cp .env.sample .env && cp docker-compose.yml.sample docker-compose.yml && docker compose up -d`.
+#
+# Two stages. The build stage holds the CUDA toolkit, the compiler and the sources (about 10 GB); none of it reaches the
+# runtime image, which is plain Ubuntu plus Python, the two binaries, the three CUDA libraries they link (cudart, cuBLAS,
+# cuBLASLt, copied by tools/packaging/collect_libs.py) and the Python server. The driver's libcuda comes from the host.
+# Model files never go into the image: they live in the /models volume. Legacy-builder syntax only (no heredocs, no --mount).
+
+ARG CUDA_IMAGE=nvidia/cuda:12.8.1-devel-ubuntu24.04
+ARG RUNTIME_IMAGE=ubuntu:24.04
+
+# ---- 1. compile the engine and the CPU picture reader
+FROM ${CUDA_IMAGE} AS build
+ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 PATH=/venv/bin:$PATH
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential ca-certificates git libgomp1 libatomic1 python3 python3-pip python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+# cmake and ninja at the versions terminal/requirements-build.txt pins; the engine's own Python needs are in requirements.txt
+COPY terminal/requirements.txt terminal/requirements-build.txt /src/terminal/
+RUN python3 -m venv /venv && /venv/bin/pip install --no-cache-dir -r terminal/requirements.txt -r terminal/requirements-build.txt
+COPY . .
+# 86 = RTX 3060 to 3090 / A6000, 89 = RTX 40, 120 = RTX 50. One architecture builds in a fraction of the time.
+ARG CUDA_ARCHITECTURES="86;89;120"
+ARG GEOMETRY=q4_lite
+ARG WINDOW_MAX_T=64
+RUN set -e; \
+    real=""; for a in $(echo "$CUDA_ARCHITECTURES" | tr ';,' '  '); do real="$real;${a}-real"; done; real=${real#;}; \
+    last=$(echo "$CUDA_ARCHITECTURES" | tr ';,' '  ' | awk '{print $NF}'); \
+    cmake -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release \
+        -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF -DSTRATA_PORTABLE=ON \
+        "-DSTRATA_GEOMETRY=${GEOMETRY}" "-DSTRATA_WINDOW_MAX_T=${WINDOW_MAX_T}" \
+        "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
+    cmake --build build --target strata -j "$(nproc)"; \
+    cmake -G Ninja -S terminal/tools/vision -B build-vision -DCMAKE_BUILD_TYPE=Release -DSTRATA_PORTABLE=ON; \
+    cmake --build build-vision --target strata-vision -j "$(nproc)"; \
+    test -x build/strata; test -x build-vision/bin/strata-vision; \
+    python3 tools/packaging/collect_libs.py --binary build/strata --search /usr/local/cuda/lib64 --out /cuda-libs --also 'libcublasLt.so*'; \
+    python3 tools/packaging/collect_libs.py --binary build-vision/bin/strata-vision --search /usr/local/cuda/lib64 --out /cuda-libs; \
+    rm -f /cuda-libs/strata /cuda-libs/strata-vision; ls -la /cuda-libs; \
+    echo "{\"source\": \"docker fork build\", \"archs\": \"$CUDA_ARCHITECTURES\", \"geometry\": \"$GEOMETRY\", \"window_max_t\": \"$WINDOW_MAX_T\", \"cuda\": \"$(nvcc --version | sed -n 's/.*release \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1)\"}" > build/BUILD.json
+
+# ---- 2. the runtime image
+FROM ${RUNTIME_IMAGE}
+ARG STRATA_VERSION=dev
+ARG CUDA_ARCHITECTURES="86;89;120"
+ENV DEBIAN_FRONTEND=noninteractive
+# tini: PID 1 that forwards docker stop and reaps children. libgomp1 / libatomic1 / libnuma1: the engine's system libraries.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        tini ca-certificates curl libgomp1 libatomic1 libnuma1 zlib1g python3 python3-venv \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+# the CUDA libraries the binaries link (collected in the build stage), found through the dynamic linker's configuration
+COPY --from=build /cuda-libs/ /usr/local/lib/strata-cuda/
+RUN rm -f /usr/local/lib/strata-cuda/SYSTEM-LIBS.txt && echo /usr/local/lib/strata-cuda > /etc/ld.so.conf.d/strata-cuda.conf && ldconfig
+WORKDIR /app
+# the server's Python needs (pinned), plus the Hugging Face client for the first-start download (its `hf download` command)
+COPY terminal/requirements.txt /app/terminal/requirements.txt
+RUN python3 -m venv /venv && /venv/bin/pip install --no-cache-dir -r /app/terminal/requirements.txt "huggingface_hub==2.6.0" \
+    && /venv/bin/hf version
+ENV PATH=/venv/bin:$PATH
+# the two binaries, at the paths the turnkey configs name (build/strata, build-vision/bin/strata-vision, cwd ".")
+COPY --from=build /src/build/strata /src/build/BUILD.json /app/build/
+COPY --from=build /src/build-vision/bin/strata-vision /app/build-vision/bin/
+# the Python server, the Control library it imports, the preparation tools and their data; the vendored gguf-py the tools read
+COPY terminal/serve/ /app/terminal/serve/
+COPY terminal/strata_control/ /app/terminal/strata_control/
+COPY terminal/strata_cli/ /app/terminal/strata_cli/
+COPY terminal/tools/ /app/terminal/tools/
+COPY terminal/data/ /app/terminal/data/
+COPY engine/third_party/strata-gguf-py/ /app/engine/third_party/strata-gguf-py/
+COPY tools/docker/fork-entrypoint.sh tools/docker/fork-healthcheck.sh /app/
+RUN chmod 0755 /app/fork-entrypoint.sh /app/fork-healthcheck.sh \
+    && find /app/terminal -type d -name __pycache__ -prune -exec rm -rf {} + \
+    && rm -rf /app/terminal/tools/vision /app/terminal/serve/fixtures \
+    # the configs name qwen4-gsq/ and packs/ beside the binaries: both live in the /models volume
+    && mkdir -p /models && ln -s /models/qwen4-gsq /app/qwen4-gsq && ln -s /models/packs /app/packs \
+    # does the dynamic linker find every library the binaries need inside this image? (libcuda comes from the host's driver)
+    && for f in /app/build/strata /app/build-vision/bin/strata-vision; do \
+         miss=$(ldd "$f" | grep 'not found' | grep -v -E 'libcuda\.so|libnvidia' || true); \
+         if [ -n "$miss" ]; then echo "MISSING LIBRARIES for $f:"; echo "$miss"; exit 1; fi; \
+       done \
+    && /venv/bin/python3 -c "import sys; sys.path.insert(0, '/app/terminal'); import serve.server" \
+    && echo "libraries resolve and the server imports"
+
+# Everything that is yours is in /models: the Hugging Face download, the trunk split, the expert pack. Updating the image never touches it.
+ENV MODELS_DIR=/models \
+    HOST=0.0.0.0 PORT=8080 \
+    LANG=C.UTF-8 PYTHONUNBUFFERED=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    STRATA_IN_DOCKER=1 \
+    NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,utility
+VOLUME ["/models"]
+EXPOSE 8080
+
+LABEL org.opencontainers.image.title="Strata (fork)" \
+      org.opencontainers.image.source="https://github.com/tekgnosis-net/Strata" \
+      org.opencontainers.image.documentation="https://github.com/tekgnosis-net/Strata/blob/main/docs/DOCKER_FORK.md" \
+      org.opencontainers.image.description="Strata fork: Qwen4-35B-A3B GSQ-RCO server built from source (CUDA 12.8, sm ${CUDA_ARCHITECTURES})" \
+      org.opencontainers.image.version="${STRATA_VERSION}" \
+      org.opencontainers.image.licenses="see LICENSE" \
+      com.strata.flavor="cuda12-fork" \
+      com.strata.build="from-source"
+
+# The port opens only after the model is downloaded (14 GB plus 11 GB n-gram on a first start), packed and loaded: the start period is
+# long on purpose. "starting" is not "unhealthy".
+HEALTHCHECK --interval=30s --timeout=8s --start-period=3h --retries=3 CMD ["/app/fork-healthcheck.sh"]
+
+# docker stop sends SIGTERM to tini, which passes it to the server; the server takes Ctrl+C's path (quit the engine, exit).
+# Give a big model time to unload: docker run --stop-timeout 120 (compose: stop_grace_period: 2m).
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/fork-entrypoint.sh"]
+CMD ["serve"]

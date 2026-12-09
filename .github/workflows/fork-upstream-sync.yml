@@ -1,0 +1,99 @@
+name: Fork upstream sync
+
+# Once a day: fetch the upstream fork's main (alesha-pro/Strata), merge it into this repository's main when it has new commits,
+# push, and build the Docker image from the result (fork-docker.yml, called directly: a push made with the Actions token starts
+# no workflow on its own). A merge that conflicts is not pushed: one issue is opened (or the open one updated) with the
+# commits that did not merge, and the next day's run tries again.
+#
+# Settings: repository variable FORK_UPSTREAM (default alesha-pro/Strata), FORK_UPSTREAM_BRANCH (default main).
+# Never force-pushes. Never rewrites main. Runs on GitHub's runner only (it needs no card and must not touch a self-hosted one).
+
+on:
+  schedule:
+    - cron: '17 3 * * *'        # 03:17 UTC daily
+  workflow_dispatch:
+    inputs:
+      build:
+        description: 'Build the Docker image after a merge'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  issues: write
+  packages: write
+
+concurrency:
+  group: fork-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      merged: ${{ steps.merge.outputs.merged }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Fetch upstream and merge
+        id: merge
+        env:
+          UPSTREAM: ${{ vars.FORK_UPSTREAM || 'alesha-pro/Strata' }}
+          BRANCH: ${{ vars.FORK_UPSTREAM_BRANCH || 'main' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "https://github.com/${UPSTREAM}.git"
+          git fetch --no-tags upstream "$BRANCH"
+          behind=$(git rev-list --count HEAD..upstream/"$BRANCH")
+          echo "upstream $UPSTREAM/$BRANCH is $behind commit(s) ahead of main"
+          if [ "$behind" = 0 ]; then
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          commits=$(git log --oneline --no-decorate HEAD..upstream/"$BRANCH" | head -50)
+          if git merge --no-ff --no-edit -m "Merge upstream ${UPSTREAM}/${BRANCH} ($(git rev-parse --short=12 upstream/"$BRANCH"))" upstream/"$BRANCH"; then
+            git push origin HEAD:main
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+            echo "merged $behind commit(s) and pushed main"
+            # close the conflict issue of an earlier day, if there is one
+            n=$(gh issue list --label upstream-sync-conflict --state open --json number -q '.[0].number // empty' || true)
+            if [ -n "$n" ]; then gh issue close "$n" --comment "Merged cleanly on $(date -u +%Y-%m-%d) by the upstream sync."; fi
+            exit 0
+          fi
+          echo "the merge conflicts; nothing is pushed"
+          conflicts=$(git diff --name-only --diff-filter=U | head -100)
+          git merge --abort
+          echo "merged=false" >> "$GITHUB_OUTPUT"
+          gh label create upstream-sync-conflict --description "the daily upstream merge conflicted" --color B60205 2>/dev/null || true
+          title="[Other] upstream sync: ${UPSTREAM}/${BRANCH} does not merge into main"
+          body=$(printf '%s\n\n%s\n\n```\n%s\n```\n\n%s\n\n```\n%s\n```\n\n%s\n' \
+            "The daily upstream sync could not merge \`${UPSTREAM}/${BRANCH}\` into \`main\` on $(date -u +%Y-%m-%d). Nothing was pushed." \
+            "**Files in conflict:**" "$conflicts" \
+            "**Upstream commits waiting ($behind):**" "$commits" \
+            "Merge by hand (\`git fetch upstream && git merge upstream/${BRANCH}\`), push \`main\`, and this issue closes on the next clean run.")
+          n=$(gh issue list --label upstream-sync-conflict --state open --json number -q '.[0].number // empty' || true)
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body "$body"
+          else
+            gh issue create --title "$title" --label upstream-sync-conflict --body "$body"
+          fi
+          exit 1
+
+  build:
+    needs: sync
+    if: ${{ needs.sync.outputs.merged == 'true' && (github.event_name == 'schedule' || inputs.build) }}
+    uses: ./.github/workflows/fork-docker.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      push: true

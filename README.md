@@ -143,6 +143,20 @@ python3 terminal/serve/server.py \
   --replicas 2 --gpu 0,1 --port 18451
 ```
 
+### Or: Docker (steps 1 to 4 in one container)
+
+The image `ghcr.io/tekgnosis-net/strata:fork-latest` is built from this repository by GitHub Actions (`sm_86`, `sm_89`, `sm_120`,
+CUDA 12.8). Its first start downloads the pack into a volume, splits the trunk, builds the expert pack and serves; later
+starts just serve. Needs Docker and the NVIDIA Container Toolkit.
+
+```bash
+cp docker-compose.yml.sample docker-compose.yml && cp .env.sample .env    # edit .env: HF_QUANT, CONFIG, API_KEY
+docker compose up -d && docker compose logs -f
+```
+
+Every setting, the two-card batching config, using files you already have, and how the image and the daily upstream merge are
+built: [docs/DOCKER_FORK.md](docs/DOCKER_FORK.md).
+
 ---
 
 ## Benchmarks

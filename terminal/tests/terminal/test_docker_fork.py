@@ -1,0 +1,196 @@
+"""The fork's Docker files stay consistent (tools/docker/Dockerfile.fork, fork-entrypoint.sh, the compose and .env samples, the two
+fork workflows): the scripts parse, the build context keeps what the Dockerfile compiles, every setting the document lists is one the
+entry point reads and the compose sample forwards, and the workflows pin their actions and never run on a pull request."""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[3]
+DOCKER = REPO / "tools" / "docker"
+DOCKERFILE = DOCKER / "Dockerfile.fork"
+IGNORE = DOCKER / "Dockerfile.fork.dockerignore"
+ENTRY = DOCKER / "fork-entrypoint.sh"
+HEALTH = DOCKER / "fork-healthcheck.sh"
+COMPOSE = REPO / "docker-compose.yml.sample"
+ENV_SAMPLE = REPO / ".env.sample"
+DOC = REPO / "docs" / "DOCKER_FORK.md"
+WORKFLOWS = [REPO / ".github" / "workflows" / "fork-docker.yml", REPO / ".github" / "workflows" / "fork-upstream-sync.yml"]
+SH = shutil.which("sh")
+
+# the settings the entry point documents in its header: NAME on a line that starts with "#   NAME"
+HEADER_SETTING = re.compile(r"^#   ([A-Z][A-Z0-9_]+)(?: / ([A-Z][A-Z0-9_]+))?\s", re.M)
+
+
+def entry_settings() -> set[str]:
+    out: set[str] = set()
+    for m in HEADER_SETTING.finditer(ENTRY.read_text(encoding="utf-8")):
+        out.add(m.group(1))
+        if m.group(2):
+            out.add(m.group(2))
+    out.discard("STRATA_")
+    return out
+
+
+def env_sample_keys() -> set[str]:
+    keys = set()
+    for line in ENV_SAMPLE.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^([A-Z][A-Z0-9_]+)=", line)
+        if m:
+            keys.add(m.group(1))
+    return keys
+
+
+class Scripts(unittest.TestCase):
+    @unittest.skipIf(SH is None, "needs sh")
+    def test_shell_scripts_parse(self):
+        for script in (ENTRY, HEALTH):
+            r = subprocess.run([SH, "-n", str(script)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, f"{script.name}: {r.stderr}")
+
+    def test_no_bash_only_indirection(self):
+        # the image runs the entry point with dash: ${!name} is a bad substitution there
+        self.assertNotIn("${!", ENTRY.read_text(encoding="utf-8"))
+
+    def test_scripts_use_unix_line_ends(self):
+        for script in (ENTRY, HEALTH, DOCKERFILE):
+            self.assertNotIn(b"\r\n", script.read_bytes(), script.name)
+
+    def test_every_documented_setting_is_read_by_the_entry_point(self):
+        body = ENTRY.read_text(encoding="utf-8").split("set -eu", 1)[1]
+        for name in sorted(entry_settings()):
+            self.assertRegex(body, r"\$\{?" + re.escape(name) + r"\b", f"{name} is in the header but never read")
+
+    def test_the_entry_point_downloads_only_when_asked_or_missing(self):
+        body = ENTRY.read_text(encoding="utf-8").split("set -eu", 1)[1]
+        self.assertIn('[ "$MODEL_DOWNLOAD" = never ] && [ -n "$missing" ]', body)
+        self.assertIn("hf download", body)
+        self.assertLess(body.index('MODEL_DOWNLOAD=never'), body.index("hf download"), "the never-guard runs before the download")
+        self.assertIn("Nothing was downloaded", body)
+
+
+class Dockerfile(unittest.TestCase):
+    def test_two_stages_and_the_runtime_has_no_toolchain(self):
+        text = DOCKERFILE.read_text(encoding="utf-8")
+        froms = re.findall(r"^FROM\s+(\S+)(?:\s+AS\s+(\S+))?", text, re.M)
+        self.assertEqual(len(froms), 2, froms)
+        self.assertEqual(froms[0][1], "build")
+        runtime = text.split("# ---- 2. the runtime image", 1)[1]
+        for word in ("build-essential", "cmake", "ninja", "nvcc", "requirements-build"):
+            self.assertNotIn(word, runtime, f"the runtime stage must not carry {word}")
+        self.assertIn("COPY --from=build /src/build/strata", text)
+        self.assertIn("COPY --from=build /src/build-vision/bin/strata-vision", text)
+
+    def test_the_fork_flags_are_passed(self):
+        text = DOCKERFILE.read_text(encoding="utf-8")
+        self.assertIn("-DSTRATA_GEOMETRY=${GEOMETRY}", text)
+        self.assertIn("-DSTRATA_WINDOW_MAX_T=${WINDOW_MAX_T}", text)
+        self.assertIn("ARG GEOMETRY=q4_lite", text)
+        self.assertIn("ARG WINDOW_MAX_T=64", text)
+        self.assertRegex(text, r"ARG CUDA_IMAGE=nvidia/cuda:12\.8")
+
+    def test_only_legacy_builder_syntax(self):
+        text = DOCKERFILE.read_text(encoding="utf-8")
+        self.assertNotIn("<<", text)
+        self.assertNotIn("--mount=", text)
+
+    def test_the_model_paths_point_into_the_volume(self):
+        text = DOCKERFILE.read_text(encoding="utf-8")
+        self.assertIn("ln -s /models/qwen4-gsq /app/qwen4-gsq", text)
+        self.assertIn("ln -s /models/packs /app/packs", text)
+        self.assertIn('VOLUME ["/models"]', text)
+
+    def test_the_context_keeps_what_the_build_compiles(self):
+        rules = [ln.strip() for ln in IGNORE.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")]
+        for needed in ("engine", "terminal", "tools", "/engine/", "/terminal/", "engine/third_party"):
+            self.assertNotIn(needed, rules, f"{needed} is cut out of the context")
+        for excluded in (".git", "/build/", "/packs/", "/models/", "*.gguf", ".env"):
+            self.assertIn(excluded, rules)
+        copied = re.findall(r"^COPY\s+(?!--from)(\S+)", DOCKERFILE.read_text(encoding="utf-8"), re.M)
+        for src in copied:
+            src = src.rstrip("/")
+            self.assertTrue((REPO / src).exists(), f"COPY {src}: not in the repository")
+
+
+class Compose(unittest.TestCase):
+    def test_compose_forwards_every_entry_point_setting_the_env_sample_has(self):
+        compose = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))
+        env = compose["services"]["strata"]["environment"]
+        wanted = env_sample_keys() - {"STRATA_IMAGE", "STRATA_BIND", "STRATA_PORT"}
+        for key in sorted(wanted):
+            self.assertIn(key, env, f".env.sample sets {key} but the compose sample does not forward it")
+        for key in env:
+            if key.startswith("STRATA_") or key == "TZ":
+                continue
+            self.assertIn(key, entry_settings(), f"compose forwards {key}, which the entry point does not read")
+
+    def test_compose_has_the_gpu_and_the_volume(self):
+        compose = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))
+        svc = compose["services"]["strata"]
+        dev = svc["deploy"]["resources"]["reservations"]["devices"][0]
+        self.assertEqual(dev["driver"], "nvidia")
+        self.assertIn("gpu", dev["capabilities"])
+        self.assertTrue(any(v.endswith(":/models") for v in svc["volumes"]), svc["volumes"])
+        self.assertEqual(svc["stop_grace_period"], "2m")
+        self.assertIn("127.0.0.1", svc["ports"][0])
+
+    def test_env_sample_names_only_settings_something_reads(self):
+        known = entry_settings() | {"STRATA_IMAGE", "STRATA_BIND", "STRATA_PORT", "TZ",
+                                    "STRATA_NO_ARENA_THP", "STRATA_GDN_SPLIT", "STRATA_MOE_SH9", "STRATA_BATCH_WIN_MAX"}
+        for key in sorted(env_sample_keys()):
+            self.assertIn(key, known, f".env.sample has {key}, which nothing reads")
+
+
+class Document(unittest.TestCase):
+    def test_every_entry_point_setting_is_in_the_document(self):
+        doc = DOC.read_text(encoding="utf-8")
+        for name in sorted(entry_settings()):
+            self.assertIn(f"`{name}`", doc, f"{name} is read by the entry point but docs/DOCKER_FORK.md does not list it")
+
+    def test_the_document_names_the_files(self):
+        doc = DOC.read_text(encoding="utf-8")
+        for name in ("Dockerfile.fork", "docker-compose.yml.sample", ".env.sample", "fork-docker.yml", "fork-upstream-sync.yml"):
+            self.assertIn(name, doc)
+
+
+class Workflows(unittest.TestCase):
+    def test_workflows_parse_and_never_run_on_pull_request(self):
+        for wf in WORKFLOWS:
+            data = yaml.safe_load(wf.read_text(encoding="utf-8"))
+            on = data.get("on") or data.get(True)      # PyYAML reads a bare `on:` as True
+            self.assertIsNotNone(on, wf.name)
+            self.assertNotIn("pull_request", on, f"{wf.name} must not run pull-request code (a self-hosted runner may be in use)")
+            self.assertNotIn("pull_request_target", on, wf.name)
+
+    def test_every_action_is_pinned_to_a_commit(self):
+        for wf in WORKFLOWS:
+            for m in re.finditer(r"uses:\s*(\S+)", wf.read_text(encoding="utf-8")):
+                ref = m.group(1)
+                if ref.startswith("./"):
+                    continue
+                self.assertRegex(ref, r"@[0-9a-f]{40}$", f"{wf.name}: {ref} is not pinned to a commit")
+
+    def test_the_build_runs_where_the_variable_says_and_pushes_to_the_owner(self):
+        text = WORKFLOWS[0].read_text(encoding="utf-8")
+        self.assertIn("vars.FORK_RUNNER", text)
+        self.assertIn("ghcr.io/${{ github.repository_owner }}/strata", text)
+        self.assertIn("tools/docker/Dockerfile.fork", text)
+
+    def test_the_sync_never_force_pushes_and_calls_the_build(self):
+        text = WORKFLOWS[1].read_text(encoding="utf-8")
+        self.assertNotIn("--force", text)
+        self.assertNotIn("push -f", text)
+        self.assertIn("git merge --abort", text)
+        self.assertIn("uses: ./.github/workflows/fork-docker.yml", text)
+        data = yaml.safe_load(text)
+        on = data.get("on") or data.get(True)
+        self.assertIn("schedule", on)
+
+
+if __name__ == "__main__":
+    unittest.main()

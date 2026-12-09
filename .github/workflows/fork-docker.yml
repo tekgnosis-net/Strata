@@ -1,0 +1,126 @@
+name: Fork Docker image
+
+# Builds tools/docker/Dockerfile.fork and pushes it to ghcr.io/<this repository's owner>/strata as
+#   fork-latest, fork-<YYYYMMDD>, fork-<short sha>
+# Runs on a push to main that touches what the image is made of, by hand (Actions -> Fork Docker image -> Run workflow),
+# and from fork-upstream-sync.yml after a merge (workflow_call: a push made with the Actions token starts no workflow by itself).
+#
+# Where it runs: the repository variable FORK_RUNNER (Settings -> Secrets and variables -> Actions -> Variables) as a JSON list of
+# labels, for example ["self-hosted","linux","x64","gpu"]. Unset: GitHub's ubuntu-24.04 runner (4 cores: the first build of three
+# CUDA architectures takes over an hour; later builds come from the layer cache in ghcr.io).
+# Never on pull_request: a self-hosted runner must not run code from a pull request.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'engine/**'
+      - 'terminal/serve/**'
+      - 'terminal/strata_control/**'
+      - 'terminal/strata_cli/**'
+      - 'terminal/tools/**'
+      - 'terminal/data/**'
+      - 'terminal/requirements*.txt'
+      - 'tools/docker/Dockerfile.fork'
+      - 'tools/docker/Dockerfile.fork.dockerignore'
+      - 'tools/docker/fork-*.sh'
+      - '.github/workflows/fork-docker.yml'
+  workflow_dispatch:
+    inputs:
+      cuda_architectures:
+        description: 'CUDA architectures, semicolon separated (86 = RTX 30, 89 = RTX 40, 120 = RTX 50)'
+        required: false
+        default: '86;89;120'
+        type: string
+      push:
+        description: 'Push the image to ghcr.io (off: build only)'
+        required: true
+        default: true
+        type: boolean
+  workflow_call:
+    inputs:
+      cuda_architectures:
+        required: false
+        default: '86;89;120'
+        type: string
+      push:
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: fork-docker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ${{ fromJSON(vars.FORK_RUNNER || '"ubuntu-24.04"') }}
+    timeout-minutes: 300
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/strata
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+
+      - name: "Free disk space (GitHub-hosted runner only; the CUDA devel base and the build need about 25 GB)"
+        if: ${{ runner.environment == 'github-hosted' }}
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/.ghcup || true
+          sudo docker image prune -af >/dev/null 2>&1 || true
+          df -h / | tail -1
+
+      - name: Tags
+        id: tags
+        env:
+          ARCHS: ${{ inputs.cuda_architectures || '86;89;120' }}
+        run: |
+          set -eu
+          image=$(echo "$IMAGE" | tr 'A-Z' 'a-z')
+          sha=$(git rev-parse --short=12 HEAD)
+          day=$(date -u +%Y%m%d)
+          version=$(sed -n 's/^[[:space:]]*project([^)]*VERSION[[:space:]]*\([0-9][0-9.]*\).*/\1/p' engine/CMakeLists.txt | head -1)
+          {
+            echo "image=$image"
+            echo "tags=$image:fork-latest,$image:fork-$day,$image:fork-$sha"
+            echo "version=${version:-dev}"
+            echo "archs=$ARCHS"
+          } >> "$GITHUB_OUTPUT"
+          echo "image $image, version ${version:-dev}, sha $sha, archs $ARCHS"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069   # v4.4.1
+
+      - name: Log in to ghcr.io
+        if: ${{ inputs.push != false }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550         # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc    # v7.4.0
+        with:
+          context: .
+          file: tools/docker/Dockerfile.fork
+          push: ${{ inputs.push != false }}
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            CUDA_ARCHITECTURES=${{ steps.tags.outputs.archs }}
+            STRATA_VERSION=${{ steps.tags.outputs.version }}
+          cache-from: type=registry,ref=${{ steps.tags.outputs.image }}:fork-buildcache
+          cache-to: ${{ inputs.push != false && format('type=registry,ref={0}:fork-buildcache,mode=max', steps.tags.outputs.image) || '' }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: "Smoke test (no card needed: the entry point plan and the server help)"
+        if: ${{ inputs.push != false }}
+        run: |
+          set -eu
+          img="${{ steps.tags.outputs.image }}:fork-$(git rev-parse --short=12 HEAD)"
+          docker pull -q "$img"
+          docker run --rm "$img" plan
+          docker run --rm "$img" python3 terminal/serve/server.py --help >/dev/null
+          docker run --rm "$img" sh -c 'cat build/BUILD.json; ls -la build build-vision/bin'

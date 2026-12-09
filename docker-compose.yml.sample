@@ -1,0 +1,50 @@
+# Strata fork on an NVIDIA card: the image built by .github/workflows/fork-docker.yml from this repository
+# (tools/docker/Dockerfile.fork). Needs the NVIDIA Container Toolkit on the host.
+#
+#   cp docker-compose.yml.sample docker-compose.yml
+#   cp .env.sample .env                     # then edit: the quant, the config, the key
+#   docker compose up -d
+#   docker compose logs -f                  # the first start downloads about 25 GB (resumable), then packs and loads
+#
+# Everything is in .env; this file only forwards it. docs/DOCKER_FORK.md explains each setting.
+services:
+  strata:
+    image: ${STRATA_IMAGE:-ghcr.io/tekgnosis-net/strata:fork-latest}
+    container_name: strata-fork
+    restart: unless-stopped
+    ports:
+      - "${STRATA_BIND:-127.0.0.1}:${STRATA_PORT:-8080}:8080"   # 127.0.0.1 = this computer only. 0.0.0.0 = your network: set API_KEY then.
+    environment:
+      TZ: ${TZ:-UTC}
+      HF_REPO: ${HF_REPO:-alesha-pro/Qwen4-35B-A3B-GSQ-RCO-Uncensored-GGUF}
+      HF_QUANT: ${HF_QUANT:-IQ3_XXS}
+      HF_REVISION: ${HF_REVISION:-main}
+      HF_FILES: ${HF_FILES:-}
+      HF_TOKEN: ${HF_TOKEN:-}
+      MODEL_DOWNLOAD: ${MODEL_DOWNLOAD:-auto}
+      CONFIG: ${CONFIG:-}
+      API_KEY: ${API_KEY:-}
+      REPLICAS: ${REPLICAS:-}
+      GPUS: ${GPUS:-}
+      EXTRA_ARGS: ${EXTRA_ARGS:-}
+      PACK_COMPAT_BF16: ${PACK_COMPAT_BF16:-1}
+      STRATA_NO_ARENA_THP: ${STRATA_NO_ARENA_THP:-1}
+      STRATA_GDN_SPLIT: ${STRATA_GDN_SPLIT:-16}
+      STRATA_MOE_SH9: ${STRATA_MOE_SH9:-0}
+      STRATA_BATCH_WIN_MAX: ${STRATA_BATCH_WIN_MAX:-}
+    volumes:
+      - strata-fork-models:/models          # the Hugging Face download, the trunk split, the expert pack. Survives image updates.
+      # - /srv/qwen4-gsq:/models/qwen4-gsq:ro   # files you already have (then MODEL_DOWNLOAD=never): see docs/DOCKER_FORK.md
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all                     # or: device_ids: ["0"]
+              capabilities: [gpu]
+    ulimits:
+      memlock: { soft: -1, hard: -1 }        # the engine pins tens of GB of RAM
+    shm_size: 2gb
+    stop_grace_period: 2m                    # the model unloads on docker stop; 10 s is too short
+volumes:
+  strata-fork-models:
