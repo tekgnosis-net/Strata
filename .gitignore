@@ -127,3 +127,6 @@ node_modules/
 
 # scratch folder of local audit scripts (never committed)
 _tmp_audit/
+
+# the compose file's settings (API key): never committed; .env.sample is the template
+.env
