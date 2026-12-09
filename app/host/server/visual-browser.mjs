@@ -39,6 +39,9 @@ const IDLE_TTL_MS = 5 * 60 * 1000;
 /** The first navigation of a browser that was just started also starts its renderer helper for the first time. On a cold machine (a new Chrome the system has not
  *  verified yet, a CI virtual machine with two busy cores) that takes far longer than any later navigation, so it gets a longer wait than the 20 s of an ordinary command. */
 export const FIRST_NAVIGATE_TIMEOUT_MS = 75_000;
+// how long the browser may take to print its DevTools port after it is started. STRATA_VISUAL_BROWSER_START_MS (5 s to 3 min; default 15 s):
+// a cold start on a shared CI runner has needed more than 15 s (Checks run 48381021543, Linux host job).
+export const BROWSER_START_TIMEOUT_MS = Math.min(180_000, Math.max(5_000, Number(process.env.STRATA_VISUAL_BROWSER_START_MS) || 15_000));
 
 /** The browser's DevTools address from the `DevToolsActivePort` file in its profile folder (line 1 the port, line 2 the path), or null while it is not there. */
 export function readDevToolsPortFile(profileDir) {
@@ -446,7 +449,7 @@ export function createVisualBrowserManager({
     const browserWsUrl = await new Promise((resolvePromise, rejectPromise) => {
       let stderr = '', settled = false;
       const finish = (fn, value) => { if (settled) return; settled = true; clearTimeout(timer); clearInterval(poll); proc.stderr.off('data', onData); fn(value); };
-      const timer = setTimeout(() => finish(rejectPromise, new Error(`${found.name} did not open its DevTools port in time.`)), 15_000);
+      const timer = setTimeout(() => finish(rejectPromise, new Error(`${found.name} did not open its DevTools port in time (${BROWSER_START_TIMEOUT_MS} ms; STRATA_VISUAL_BROWSER_START_MS raises it).`)), BROWSER_START_TIMEOUT_MS);
       const onData = chunk => {
         stderr += chunk.toString('utf8');
         const m = stderr.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/[^\r\n]+)/i);

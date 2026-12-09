@@ -40,6 +40,14 @@ is real: no engine is started, no model is loaded, no files outside its temporar
 
 The version numbers in `package.json` are the app's. They are checked against `docs/data/release.json` by `python tools/release_manifest.py --check`.
 
+## Settings read from the environment
+
+| Variable | What it does | Default |
+|---|---|---|
+| `STRATA_VISUAL_BROWSER_START_MS` | how long the visual browser waits for Chrome, Edge or Chromium to print its DevTools port after it is started, in milliseconds (5000 to 180000). The test sets 60000: a cold start on a shared CI runner has taken longer than the default | `15000` |
+| `STRATA_SHUTDOWN_CHAT_DRAIN_MS` | how long a running chat may finish when the host is asked to stop (500 to 15000) | `5000` |
+| `STRATA_INSTALL_POLL_MS` | how often the install page asks Control for progress | `1500` |
+
 ## Styles, icons and fonts
 
 The checked-in files are the source. There is no generator and no sibling design folder.

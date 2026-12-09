@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+// a shared CI runner has taken more than the 15 s default to start Chrome (Checks run 48381021543): the test allows a minute, the server's default is unchanged
+process.env.STRATA_VISUAL_BROWSER_START_MS ??= '60000';
 import { createVisualBrowserManager, validateBrowserTarget, readDevToolsPortFile } from '../server/visual-browser.mjs';
 import {
   extractLatestHtmlFromHistory,
