@@ -5,7 +5,7 @@ name: Backend compile checks
 #   CUDA 12.9 and 13.0   nvidia/cuda devel container   target strata (no MMQ, the default) (CMake preset cuda-compile)
 #   HIP (ROCm 7.2)       rocm/dev container            target strata                      (CMake preset hip-compile)
 #   SYCL (oneAPI 2026.1) ubuntu + Intel's apt repo     target strata of engine/sycl/             (the commands of tools/packaging/build_sycl_linux.sh)
-#   Metal                macOS runner                  target strata                      (engine/metal/; metal-build.yml keeps its own strata build)
+#   (Metal is not built here: this fork runs its checks on Linux only. The upstream workflow has a macOS job.)
 # ggml comes from the vendored engine/third_party/strata-ggml (frozen at llama.cpp's pin), the same tree the release builds use: nothing is downloaded.
 # Architectures are fewer than the release package's (compile time); the flags that decide which sources and defines are built are the release's.
 
@@ -21,7 +21,6 @@ on:
       - engine/include/**
       - engine/third_party/**
       - engine/sycl/**
-      - engine/metal/**
       - terminal/setup.py
       - tools/packaging/build_cuda_linux.sh
       - tools/packaging/build_hip_linux.sh
@@ -36,7 +35,6 @@ on:
       - engine/include/**
       - engine/third_party/**
       - engine/sycl/**
-      - engine/metal/**
       - terminal/setup.py
       - tools/packaging/build_cuda_linux.sh
       - tools/packaging/build_hip_linux.sh
@@ -159,36 +157,3 @@ jobs:
           cmake --build build --target strata -j "$(nproc)"
       - name: Cache statistics
         run: ccache -s | head -8
-
-  metal:
-    name: Metal strata
-    # the macOS 26 SDK: engine/metal/src/mtl_rt.mm names MTLGPUFamilyMetal4 behind @available (a run-time check); the names must be in the SDK
-    runs-on: macos-26
-    timeout-minutes: 60
-    env:
-      # engine/metal/setup_mac.py's metal-cpp pin (the same as metal-build.yml)
-      METAL_CPP_URL: https://developer.apple.com/metal/cpp/files/metal-cpp_26.zip
-      METAL_CPP_SHA256: 4df3c078b9aadcb516212e9cb03004cbc5ce9a3e9c068fa3144d021db585a3a4
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Tools
-        run: brew install ninja ccache
-      - name: metal-cpp
-        run: |
-          curl -fsSL "$METAL_CPP_URL" -o metal-cpp.zip
-          echo "$METAL_CPP_SHA256  metal-cpp.zip" | shasum -a 256 -c -
-          unzip -q metal-cpp.zip -d _mcpp
-      - uses: actions/cache@v4
-        with:
-          path: .ccache
-          key: ccache-metal-${{ hashFiles('engine/CMakeLists.txt', 'engine/src/**', 'engine/include/**', 'engine/metal/**') }}
-          restore-keys: ccache-metal-
-      - name: Configure
-        run: |
-          cmake -S engine/metal -B build-metal -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DMETAL_CPP_DIR="$PWD/_mcpp/metal-cpp" \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-      - name: Build and link strata
-        run: cmake --build build-metal --target strata

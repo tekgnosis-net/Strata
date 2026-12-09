@@ -69,7 +69,7 @@ an AI-generated summary of the diff is not a substitute for this explanation.
 
 ## Run the whole check before you merge
 
-`python tools/check` runs what GitHub's **Checks** workflow runs (Linux, Windows and macOS), one step at a time, and prints one table of
+`python tools/check` runs what GitHub's **Checks** workflow runs (Linux only in this fork; upstream adds Windows and macOS), one step at a time, and prints one table of
 passed, failed, skipped and not run. Run the **whole** step set, or at least every step your change can reach, on the platforms that differ:
 
 | Step | What it runs |
@@ -86,8 +86,8 @@ passed, failed, skipped and not run. Run the **whole** step set, or at least eve
   nobody looks at is worse than none: when a push goes red, fix the cause or the wrong test in the next change.
 - A test that is wrong for one platform is fixed for that platform (a fixture that describes the Linux PC pins it, a Windows
   checkout reads its files with CRLF line ends). Never delete or skip a test to get green, and say in the commit why a test changed.
-- Windows: use a checkout with `core.autocrlf=true` (GitHub's runner has it) and the MSVC compiler; `python tools/check --only py-tests --shard 1/4`
-  runs a third of the test files for a machine that only allows short jobs. macOS: `py-tools` and the host steps (Chrome or Edge installed).
+- This fork's workflows run on Linux only. A change meant for upstream still has to pass there on Windows (a checkout with `core.autocrlf=true`,
+  the MSVC compiler; `python tools/check --only py-tests --shard 1/4` runs a quarter of the test files) and macOS (`py-tools` and the host steps).
 - Report what you ran: the command, the platform and the table it printed.
 
 ## Show the validation you actually performed
