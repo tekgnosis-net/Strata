@@ -22,6 +22,10 @@ tools/docker/*.sh text eol=lf
 tools/docker/Dockerfile.src text eol=lf
 tools/docker/Dockerfile text eol=lf
 tools/docker/compose/* text eol=lf
+tools/docker/Dockerfile.fork text eol=lf
+tools/docker/*.dockerignore text eol=lf
+docker-compose.yml.sample text eol=lf
+.env.sample text eol=lf
 
 # Apple tools (codesign, plutil) read these: LF only, wherever the repository is cloned
 *.plist text eol=lf
