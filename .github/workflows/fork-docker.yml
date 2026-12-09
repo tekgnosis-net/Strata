@@ -83,9 +83,11 @@ jobs:
         id: tags
         env:
           ARCHS: ${{ inputs.cuda_architectures || '86;89;120' }}
+          PUSH_INPUT: ${{ inputs.push }}       # '' on a push event (an unset input equals false in an expression, so decide here)
         run: |
           set -eu
           image=$(echo "$IMAGE" | tr 'A-Z' 'a-z')
+          push=true; [ "$PUSH_INPUT" = "false" ] && push=false
           sha=$(git rev-parse --short=12 HEAD)
           day=$(date -u +%Y%m%d)
           version=$(sed -n 's/^[[:space:]]*project([^)]*VERSION[[:space:]]*\([0-9][0-9.]*\).*/\1/p' engine/CMakeLists.txt | head -1)
@@ -94,13 +96,14 @@ jobs:
             echo "tags=$image:fork-latest,$image:fork-$day,$image:fork-$sha"
             echo "version=${version:-dev}"
             echo "archs=$ARCHS"
+            echo "push=$push"
           } >> "$GITHUB_OUTPUT"
-          echo "image $image, version ${version:-dev}, sha $sha, archs $ARCHS"
+          echo "image $image, version ${version:-dev}, sha $sha, archs $ARCHS, push $push"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069   # v4.4.1
 
       - name: Log in to ghcr.io
-        if: ${{ inputs.push != false }}
+        if: ${{ steps.tags.outputs.push == 'true' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550         # v4.8.0
         with:
           registry: ghcr.io
@@ -112,18 +115,18 @@ jobs:
         with:
           context: .
           file: tools/docker/Dockerfile.fork
-          push: ${{ inputs.push != false }}
+          push: ${{ steps.tags.outputs.push == 'true' }}
           tags: ${{ steps.tags.outputs.tags }}
           build-args: |
             CUDA_ARCHITECTURES=${{ steps.tags.outputs.archs }}
             STRATA_VERSION=${{ steps.tags.outputs.version }}
           cache-from: type=registry,ref=${{ steps.tags.outputs.image }}:fork-buildcache
-          cache-to: ${{ inputs.push != false && format('type=registry,ref={0}:fork-buildcache,mode=max', steps.tags.outputs.image) || '' }}
+          cache-to: ${{ steps.tags.outputs.push == 'true' && format('type=registry,ref={0}:fork-buildcache,mode=max', steps.tags.outputs.image) || '' }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
 
       - name: "Smoke test (no card needed: the entry point plan and the server help)"
-        if: ${{ inputs.push != false }}
+        if: ${{ steps.tags.outputs.push == 'true' }}
         run: |
           set -eu
           img="${{ steps.tags.outputs.image }}:fork-$(git rev-parse --short=12 HEAD)"

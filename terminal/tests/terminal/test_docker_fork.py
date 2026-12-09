@@ -180,6 +180,9 @@ class Workflows(unittest.TestCase):
         self.assertIn("vars.FORK_RUNNER", text)
         self.assertIn("ghcr.io/${{ github.repository_owner }}/strata", text)
         self.assertIn("tools/docker/Dockerfile.fork", text)
+        # an unset input equals false in an expression: `inputs.push != false` skipped the push on every push event (run 48373346839)
+        self.assertNotIn("inputs.push != false", text)
+        self.assertIn("steps.tags.outputs.push == 'true'", text)
 
     def test_the_sync_never_force_pushes_and_calls_the_build(self):
         text = WORKFLOWS[1].read_text(encoding="utf-8")

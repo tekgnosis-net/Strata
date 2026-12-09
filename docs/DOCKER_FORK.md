@@ -144,6 +144,26 @@ runners on public repositories: these two workflows never run on `pull_request`,
 starts always runs on GitHub's ephemeral runner, whatever `FORK_RUNNER` says. Only a push you make yourself, or a run you
 start by hand, uses your machine. Code merged from upstream still runs there the next time you push, so read the merge commits.
 
+### A self-hosted runner
+
+A machine of your own with Docker and an NVIDIA card builds the image in minutes and can run the GPU smoke test. What was
+done on the maintainer's build host, as a recipe (no root needed when the user is in the `docker` group and may linger):
+
+```sh
+mkdir -p ~/actions-runner && cd ~/actions-runner
+curl -fsSL -o runner.tar.gz https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-x64-2.338.2.tar.gz
+sha256sum runner.tar.gz        # compare with the digest on the release page, then:
+tar xzf runner.tar.gz && rm runner.tar.gz
+token=$(gh api -X POST repos/<owner>/Strata/actions/runners/registration-token -q .token)
+./config.sh --unattended --url https://github.com/<owner>/Strata --token "$token" --name "$(hostname)" --labels gpu,cuda --work _work
+```
+
+Keep it running as a user service (`~/.config/systemd/user/github-runner-strata.service` with `ExecStart=.../run.sh`,
+`Restart=always`, `KillSignal=SIGINT`; then `systemctl --user enable --now github-runner-strata` and `loginctl enable-linger`).
+Point the builds at it: `gh variable set FORK_RUNNER --body '["self-hosted","Linux","X64","gpu"]'`. Turn on
+"Require approval for all external contributors" under Settings, Actions, General, so no pull request from a stranger can
+reach the machine; the fork workflows do not run on pull requests anyway.
+
 The package has to be public for `docker pull` without a login: after the first push, open the package on GitHub
 (Packages, `strata`, Package settings) and set its visibility.
 
