@@ -157,6 +157,42 @@ docker compose up -d && docker compose logs -f
 Every setting, the two-card batching config, using files you already have, and how the image and the daily upstream merge are
 built: [docs/DOCKER_FORK.md](docs/DOCKER_FORK.md).
 
+<details>
+<summary><b>Upstream Strata: the desktop app, the Terminal and its model lineup</b> (Niko1221/Strata, merged here daily)</summary>
+
+The upstream project ships an installer per system and a terminal command. Both work on this fork's checkout as well; they
+serve upstream's model catalogue, not the GSQ-RCO pack above.
+
+<sub>Files: `Strata-0.2.28-windows-x64-setup.exe` · `Strata-0.2.28-linux-x86_64.AppImage` · `Strata-0.2.28-macos-arm64.dmg`</sub>
+
+```sh
+curl -fsSL --connect-timeout 15 --max-time 120 https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o install.sh && sh install.sh   # Linux, Mac
+```
+
+```powershell
+irm -TimeoutSec 120 https://github.com/Niko1221/Strata/releases/latest/download/install.ps1 | iex      # Windows PowerShell
+```
+
+Then `strata launch`. Details: [docs/INSTALL.md](docs/INSTALL.md), [docs/TERMINAL_LAUNCH.md](docs/TERMINAL_LAUNCH.md),
+[docs/MODELS.md](docs/MODELS.md).
+
+<details>
+<summary>&nbsp;<b>Inkling 2 Mini</b></summary>
+
+| Provider | Choices |
+| --- | --- |
+| **Strata** | SQ-20 (19.37 GB), SQ-15 (14.35 GB), SQ-10 (10.47 GB) |
+| **GSQ-RCO** | IQ3\_S (11.43 GB) |
+| **Unsloth** | UD-Q4\_K\_XL (17.63 GB) |
+
+SQ-20 is made for a 24 GiB graphics card, SQ-15 for 16 GiB and SQ-10 for 12 GiB. A 4 GiB card is enough to start.
+
+[Strata packs on Hugging Face](https://huggingface.co/strata-engine/Inkling-2-Mini-Strata) · [GSQ-RCO GGUF file](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF) · [Unsloth GGUF files](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF)
+
+</details>
+
+</details>
+
 ---
 
 ## Benchmarks
@@ -188,6 +224,8 @@ Measured on **NVIDIA RTX 3090** (stock clocks, no GPU overclock, 10,240/10,240 e
 | `qwen4-opt` | Frozen (Legacy) | Legacy `v0.2.25` Qwen4 baseline kept intact for old benchmarks and references. |
 
 ---
+
+<a id="how-does-it-work"></a>
 
 ## Technical Breakdown
 
