@@ -6,7 +6,8 @@ name: Fork upstream sync
 # commits that did not merge, and the next day's run tries again.
 #
 # Settings: repository variable FORK_UPSTREAM (default alesha-pro/Strata), FORK_UPSTREAM_BRANCH (default main).
-# Never force-pushes. Never rewrites main. Runs on GitHub's runner only (it needs no card and must not touch a self-hosted one).
+# Never force-pushes. Never rewrites main. Runs on GitHub's runner only, and the build it calls does too (github_hosted: true):
+# freshly merged upstream code that nobody here has read must not run on a self-hosted machine on its own.
 
 on:
   schedule:
@@ -97,3 +98,4 @@ jobs:
       packages: write
     with:
       push: true
+      github_hosted: true

@@ -8,6 +8,8 @@ name: Fork Docker image
 # Where it runs: the repository variable FORK_RUNNER (Settings -> Secrets and variables -> Actions -> Variables) as a JSON list of
 # labels, for example ["self-hosted","linux","x64","gpu"]. Unset: GitHub's ubuntu-24.04 runner (4 cores: the first build of three
 # CUDA architectures takes over an hour; later builds come from the layer cache in ghcr.io).
+# A build the upstream sync calls passes github_hosted: true and always runs on GitHub's ephemeral runner: code that was merged
+# from upstream a minute ago, and that nobody here has read, never runs on a self-hosted machine by itself.
 # Never on pull_request: a self-hosted runner must not run code from a pull request.
 
 on:
@@ -47,6 +49,11 @@ on:
         required: false
         default: true
         type: boolean
+      github_hosted:
+        description: 'Ignore FORK_RUNNER and build on GitHub-hosted ubuntu-24.04 (the upstream sync sets this)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -58,7 +65,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ${{ fromJSON(vars.FORK_RUNNER || '"ubuntu-24.04"') }}
+    runs-on: ${{ inputs.github_hosted && 'ubuntu-24.04' || fromJSON(vars.FORK_RUNNER || '"ubuntu-24.04"') }}
     timeout-minutes: 300
     env:
       IMAGE: ghcr.io/${{ github.repository_owner }}/strata

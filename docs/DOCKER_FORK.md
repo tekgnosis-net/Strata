@@ -140,7 +140,9 @@ Repository variables (Settings, Secrets and variables, Actions, Variables):
 
 On GitHub's 4-core runner the first build of three CUDA architectures takes over an hour (not measured; the job allows five hours).
 A self-hosted runner builds in minutes. Before pointing `FORK_RUNNER` at your own machine, read GitHub's warning about self-hosted
-runners on public repositories: these two workflows never run on `pull_request`, but any code that reaches `main` runs on that machine.
+runners on public repositories: these two workflows never run on `pull_request`, and the build that the daily upstream merge
+starts always runs on GitHub's ephemeral runner, whatever `FORK_RUNNER` says. Only a push you make yourself, or a run you
+start by hand, uses your machine. Code merged from upstream still runs there the next time you push, so read the merge commits.
 
 The package has to be public for `docker pull` without a login: after the first push, open the package on GitHub
 (Packages, `strata`, Package settings) and set its visibility.

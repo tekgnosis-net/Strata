@@ -187,6 +187,8 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("push -f", text)
         self.assertIn("git merge --abort", text)
         self.assertIn("uses: ./.github/workflows/fork-docker.yml", text)
+        self.assertIn("github_hosted: true", text, "the build the sync calls must stay off a self-hosted runner")
+        self.assertIn("inputs.github_hosted && 'ubuntu-24.04'", WORKFLOWS[0].read_text(encoding="utf-8"))
         data = yaml.safe_load(text)
         on = data.get("on") or data.get(True)
         self.assertIn("schedule", on)
