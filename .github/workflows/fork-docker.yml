@@ -26,6 +26,7 @@ on:
       - 'tools/docker/Dockerfile.fork'
       - 'tools/docker/Dockerfile.fork.dockerignore'
       - 'tools/docker/fork-*.sh'
+      - 'tools/docker/configs/**'
       - '.github/workflows/fork-docker.yml'
   workflow_dispatch:
     inputs:

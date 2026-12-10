@@ -45,6 +45,7 @@ __pycache__/
 *.done
 *.log
 strata-*.json
+!/tools/docker/configs/*.json
 strata-*.txt
 run-*.sh
 run-*.bat

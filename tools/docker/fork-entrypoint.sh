@@ -86,7 +86,14 @@ shard="$hf_dir/${base}-00001-of-00002.gguf"
 trunk="$hf_dir/${base}-trunk40.gguf"
 pack="$packs_dir/qwen4-gsq-${quant_lower}"
 CONFIG="${CONFIG:-strata-qwen4-gsq-${quant_lower}-1x3090-uncensored.json}"
-case "$CONFIG" in /*) config_path="$CONFIG" ;; *) config_path="$hf_dir/configs/$CONFIG" ;; esac
+# CONFIG: an absolute path, or a file name looked up in the repository's configs/ (downloaded) and then in /app/configs (shipped in the image)
+resolve_config() {
+  case "$CONFIG" in
+    /*) config_path="$CONFIG" ;;
+    *) config_path="$hf_dir/configs/$CONFIG"; [ -f "$config_path" ] || [ ! -f "/app/configs/$CONFIG" ] || config_path="/app/configs/$CONFIG" ;;
+  esac
+}
+resolve_config
 
 # the README's download list; HF_FILES replaces it
 if [ -n "${HF_FILES:-}" ]; then
@@ -133,7 +140,8 @@ if [ "$need_download" = 1 ]; then
 else
   say "download skipped (MODEL_DOWNLOAD=$MODEL_DOWNLOAD)"
 fi
-[ -f "$config_path" ] || die "the config $config_path is not there. CONFIG names a file of $HF_REPO/configs (one of: $(ls "$hf_dir/configs" 2>/dev/null | tr '\n' ' ')) or an absolute path." 2
+resolve_config   # again: the download may have brought the configs folder
+[ -f "$config_path" ] || die "the config $config_path is not there. CONFIG names a file of $HF_REPO/configs (one of: $(ls "$hf_dir/configs" 2>/dev/null | tr '\n' ' ')), one shipped in the image (one of: $(ls /app/configs 2>/dev/null | tr '\n' ' ')) or an absolute path." 2
 
 # ---- 2. trunk split and expert pack (once; the marker says the pack is complete)
 cd "$APP"

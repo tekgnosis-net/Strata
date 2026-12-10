@@ -20,6 +20,7 @@ HEALTH = DOCKER / "fork-healthcheck.sh"
 COMPOSE = REPO / "docker-compose.yml.sample"
 ENV_SAMPLE = REPO / ".env.sample"
 DOC = REPO / "docs" / "DOCKER_FORK.md"
+SHIPPED_CONFIGS = DOCKER / "configs"
 WORKFLOWS = [REPO / ".github" / "workflows" / "fork-docker.yml", REPO / ".github" / "workflows" / "fork-upstream-sync.yml"]
 SH = shutil.which("sh")
 
@@ -168,6 +169,34 @@ class Compose(unittest.TestCase):
                                     "STRATA_NO_ARENA_THP", "STRATA_GDN_SPLIT", "STRATA_MOE_SH9", "STRATA_BATCH_WIN_MAX"}
         for key in sorted(env_sample_keys()):
             self.assertIn(key, known, f".env.sample has {key}, which nothing reads")
+
+
+class ShippedConfigs(unittest.TestCase):
+    """Configs the image carries in /app/configs, beside the repository's configs/ folder."""
+
+    def test_the_128k_batch_config_is_the_readme_batch_config_with_four_long_slots(self):
+        import json
+        cfg = json.loads((SHIPPED_CONFIGS / "strata-qwen4-gsq-iq3xxs-batch128k-uncensored.json").read_text(encoding="utf-8"))
+        a = cfg["args"]
+        self.assertEqual(a[a.index("--max-context") + 1], "131072")
+        self.assertEqual(a[a.index("--batch") + 1], "4")
+        self.assertEqual(a[a.index("--kv") + 1], "int8")
+        self.assertIn("qwen4-gsq/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-trunk40.gguf", a)   # the volume's layout, through the /app symlink
+        self.assertEqual(cfg["cwd"], ".")
+
+    def test_every_shipped_config_reaches_the_image_and_the_entry_point(self):
+        names = sorted(p.name for p in SHIPPED_CONFIGS.glob("*.json"))
+        self.assertTrue(names)
+        self.assertIn("COPY tools/docker/configs/ /app/configs/", DOCKERFILE.read_text(encoding="utf-8"))
+        ignore = IGNORE.read_text(encoding="utf-8")
+        self.assertLess(ignore.index("strata-*.json"), ignore.index("!/tools/docker/configs/*.json"),
+                        "the context drops strata-*.json: the shipped configs need the exception after it")
+        body = ENTRY.read_text(encoding="utf-8")
+        self.assertIn('/app/configs/$CONFIG', body)
+        self.assertIn("tools/docker/configs/**", WORKFLOWS[0].read_text(encoding="utf-8"), "a config change must rebuild the image")
+        doc = DOC.read_text(encoding="utf-8")
+        for n in names:
+            self.assertIn(n, doc, f"{n} is shipped but docs/DOCKER_FORK.md does not name it")
 
 
 class Document(unittest.TestCase):

@@ -60,7 +60,7 @@ defaults; `docker-compose.yml.sample` forwards them. The defaults are the README
 | `HF_REVISION` | branch, tag or commit of the repository | `main` |
 | `HF_TOKEN` | a Hugging Face token, for a private or gated repository; never printed | none |
 | `MODEL_DOWNLOAD` | `auto`: download the files that are not in the volume; `never`: stop with a message if one is missing, download nothing; `always`: run the download again (files that match are skipped) | `auto` |
-| `CONFIG` | the server config: a file name from the repository's `configs/` folder, or an absolute path inside the container to your own | `strata-qwen4-gsq-<quant>-1x3090-uncensored.json` |
+| `CONFIG` | the server config: a file name from the repository's `configs/` folder or from the image's `/app/configs` (see [Long contexts](#long-contexts-on-two-cards)), or an absolute path inside the container to your own | `strata-qwen4-gsq-<quant>-1x3090-uncensored.json` |
 | `HOST` / `PORT` | what the server listens on **inside** the container; the host side is `STRATA_BIND:STRATA_PORT` in `.env` | `0.0.0.0` / `8080` |
 | `STRATA_MODELS_DIR` | (compose only) the host folder mounted at `/models`: the download, the trunk split and the expert pack, tens of GB | `./models` next to the compose file |
 | `API_KEY` | the key clients send as `Authorization: Bearer`. Empty: no key, with a warning (fine on 127.0.0.1) | none |
@@ -110,6 +110,26 @@ This mirrors the README's "2x RTX 3090 Continuous Batching" command. Compose's `
 The empty lines matter: an empty engine switch tells the entry point to leave that setting to the engine. The compose sample
 forwards those switches with `${VAR-default}` (no colon) so that an empty value in `.env` stays empty; `${VAR:-default}`
 would put the README's solo value back.
+
+### Long contexts on two cards
+
+The README's batch config gives each card 16 slots of 8K. The image ships a second one, `tools/docker/configs/`
+`strata-qwen4-gsq-iq3xxs-batch128k-uncensored.json`, with 4 slots of 128K per card: the same config with `--max-context 131072`
+and `--batch 4`. The KV cache is what the slots share, so fewer, longer slots cost the same VRAM. Set
+`CONFIG=strata-qwen4-gsq-iq3xxs-batch128k-uncensored.json` with the two-card settings above.
+
+Measured on 2x RTX 3090 (24 GB), GSQ-RCO-IQ3_XXS, all 10,240 experts resident, 8 requests of 73K tokens at once, 1,200 tokens
+each in the answer, 2026-12-10:
+
+| What | Measured |
+|---|---|
+| VRAM at the peak | 22.9 GB a card (a fifth 128K slot does not fit) |
+| Cold prefill, 4 prompts a card | the first answer starts after 32 s, the last after 122 s (about 2,400 tok/s a card; prompts are prefilled one at a time) |
+| Warm prefill, the same prompts again | 0.3 to 9 s (the conversation cache) |
+| Decode with all 8 streams active | 32 to 59 tok/s a stream, 223 tok/s in all |
+
+For comparison the 8K config reaches 967 tok/s in all with 32 streams: a long context makes every decode step attend over
+tens of thousands of tokens for each slot. Pick the config by what your clients send.
 
 ## Watch it and stop it
 

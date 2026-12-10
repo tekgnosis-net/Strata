@@ -84,6 +84,8 @@ COPY terminal/tools/ /app/terminal/tools/
 COPY terminal/data/ /app/terminal/data/
 COPY engine/third_party/strata-gguf-py/ /app/engine/third_party/strata-gguf-py/
 COPY tools/docker/fork-entrypoint.sh tools/docker/fork-healthcheck.sh /app/
+# configs the fork ships beside the repository's (CONFIG=<name> looks in /models/qwen4-gsq/configs first, then here)
+COPY tools/docker/configs/ /app/configs/
 RUN chmod 0755 /app/fork-entrypoint.sh /app/fork-healthcheck.sh \
     && find /app/terminal -type d -name __pycache__ -prune -exec rm -rf {} + \
     && rm -rf /app/terminal/tools/vision /app/terminal/serve/fixtures \
