@@ -72,6 +72,9 @@ class Scripts(unittest.TestCase):
         self.assertIn("hf download", body)
         self.assertLess(body.index('MODEL_DOWNLOAD=never'), body.index("hf download"), "the never-guard runs before the download")
         self.assertIn("Nothing was downloaded", body)
+        # hf download ignores --include when file names are listed: the configs folder is fetched by a call of its own
+        self.assertNotRegex(body, r'hf download "\$HF_REPO" \$files[^\n]*--include', "--include is ignored next to file names")
+        self.assertRegex(body, r'hf download "\$HF_REPO" --include "configs/\*"')
 
 
 class Dockerfile(unittest.TestCase):
@@ -121,7 +124,7 @@ class Compose(unittest.TestCase):
     def test_compose_forwards_every_entry_point_setting_the_env_sample_has(self):
         compose = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))
         env = compose["services"]["strata"]["environment"]
-        wanted = env_sample_keys() - {"STRATA_IMAGE", "STRATA_BIND", "STRATA_PORT"}
+        wanted = env_sample_keys() - {"STRATA_IMAGE", "STRATA_BIND", "STRATA_PORT", "STRATA_MODELS_DIR"}
         for key in sorted(wanted):
             self.assertIn(key, env, f".env.sample sets {key} but the compose sample does not forward it")
         for key in env:
@@ -139,8 +142,26 @@ class Compose(unittest.TestCase):
         self.assertEqual(svc["stop_grace_period"], "2m")
         self.assertIn("127.0.0.1", svc["ports"][0])
 
+    def test_an_empty_switch_in_env_reaches_the_container(self):
+        # ${VAR:-d} puts the default back for an EMPTY value; ${VAR-d} only for an absent one. The engine switches and the pack
+        # flag document "empty = the engine's own default", so the compose sample must use the colon-less form for them.
+        text = COMPOSE.read_text(encoding="utf-8")
+        for key in ("STRATA_NO_ARENA_THP", "STRATA_GDN_SPLIT", "STRATA_MOE_SH9", "PACK_COMPAT_BF16"):
+            self.assertNotIn(f"${{{key}:-", text, f"{key}: the colon form would turn an empty .env value back into the default")
+            self.assertRegex(text, rf"\${{{key}-[^}}]*}}", f"{key} is not forwarded with a colon-less default")
+
+    def test_env_sample_has_no_inline_comment(self):
+        # Docker Compose keeps "KEY=   # note" as the value "# note" when the value is empty (a comment after a non-empty value is
+        # dropped): the first container start failed that way. Comments go on their own line.
+        for n, line in enumerate(ENV_SAMPLE.read_text(encoding="utf-8").splitlines(), 1):
+            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", line):
+                self.assertNotIn("#", line, f".env.sample:{n} has an inline comment; Docker Compose keeps it as the value when the value is empty")
+
+    def test_entry_point_rejects_a_value_that_is_a_kept_comment(self):
+        self.assertIn('"#"*) die', ENTRY.read_text(encoding="utf-8"))
+
     def test_env_sample_names_only_settings_something_reads(self):
-        known = entry_settings() | {"STRATA_IMAGE", "STRATA_BIND", "STRATA_PORT", "TZ",
+        known = entry_settings() | {"STRATA_IMAGE", "STRATA_BIND", "STRATA_PORT", "STRATA_MODELS_DIR", "TZ",
                                     "STRATA_NO_ARENA_THP", "STRATA_GDN_SPLIT", "STRATA_MOE_SH9", "STRATA_BATCH_WIN_MAX"}
         for key in sorted(env_sample_keys()):
             self.assertIn(key, known, f".env.sample has {key}, which nothing reads")

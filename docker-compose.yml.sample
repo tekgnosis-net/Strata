@@ -27,13 +27,15 @@ services:
       REPLICAS: ${REPLICAS:-}
       GPUS: ${GPUS:-}
       EXTRA_ARGS: ${EXTRA_ARGS:-}
-      PACK_COMPAT_BF16: ${PACK_COMPAT_BF16:-1}
-      STRATA_NO_ARENA_THP: ${STRATA_NO_ARENA_THP:-1}
-      STRATA_GDN_SPLIT: ${STRATA_GDN_SPLIT:-16}
-      STRATA_MOE_SH9: ${STRATA_MOE_SH9:-0}
+      PACK_COMPAT_BF16: ${PACK_COMPAT_BF16-1}
+      # ${VAR-default}, not ${VAR:-default}: an EMPTY value in .env must reach the container (it means "the engine's own default");
+      # the colon form would put the default back.
+      STRATA_NO_ARENA_THP: ${STRATA_NO_ARENA_THP-1}
+      STRATA_GDN_SPLIT: ${STRATA_GDN_SPLIT-16}
+      STRATA_MOE_SH9: ${STRATA_MOE_SH9-0}
       STRATA_BATCH_WIN_MAX: ${STRATA_BATCH_WIN_MAX:-}
     volumes:
-      - strata-fork-models:/models          # the Hugging Face download, the trunk split, the expert pack. Survives image updates.
+      - ${STRATA_MODELS_DIR:-./models}:/models     # the Hugging Face download, the trunk split, the expert pack. Survives image updates.
       # - /srv/qwen4-gsq:/models/qwen4-gsq:ro   # files you already have (then MODEL_DOWNLOAD=never): see docs/DOCKER_FORK.md
     deploy:
       resources:
@@ -46,5 +48,3 @@ services:
       memlock: { soft: -1, hard: -1 }        # the engine pins tens of GB of RAM
     shm_size: 2gb
     stop_grace_period: 2m                    # the model unloads on docker stop; 10 s is too short
-volumes:
-  strata-fork-models:

@@ -54,6 +54,13 @@ PACK_COMPAT_BF16="${PACK_COMPAT_BF16:-1}"
 
 case "$MODEL_DOWNLOAD" in auto|never|always) ;; *) die "MODEL_DOWNLOAD must be auto, never or always (got '$MODEL_DOWNLOAD')" 2 ;; esac
 case "$PORT" in ''|*[!0-9]*) die "PORT must be a number (got '$PORT')" 2 ;; esac
+# Docker Compose keeps an inline comment as the value when the value before it is empty ("KEY=   # note" gives KEY the
+# text "# note"); a comment after a non-empty value is dropped. Such a value can never be meant, so say what happened.
+for k in HF_REPO HF_QUANT HF_FILES HF_REVISION HF_TOKEN MODEL_DOWNLOAD CONFIG HOST PORT API_KEY REPLICAS GPUS EXTRA_ARGS PACK_COMPAT_BF16 \
+         STRATA_NO_ARENA_THP STRATA_GDN_SPLIT STRATA_MOE_SH9 STRATA_BATCH_WIN_MAX; do
+  eval "v=\${$k-}"
+  case "$v" in "#"*) die "$k is '$v': an inline comment that Docker Compose kept as the value. In .env put the comment on its own line above $k." 2 ;; esac
+done
 
 # the README's 1x RTX 3090 engine switches, unless the user set (or emptied) them
 for kv in STRATA_NO_ARENA_THP=1 STRATA_GDN_SPLIT=16 STRATA_MOE_SH9=0; do
@@ -114,8 +121,11 @@ fi
 if [ "$need_download" = 1 ]; then
   say "downloading from https://huggingface.co/$HF_REPO into $hf_dir (resumable; stop and start again any time)"
   # shellcheck disable=SC2086
-  hf download "$HF_REPO" $files --include "configs/*" --revision "$HF_REVISION" --local-dir "$hf_dir" \
+  # two calls: hf download ignores --include when file names are given, so the configs folder needs its own
+  hf download "$HF_REPO" $files --revision "$HF_REVISION" --local-dir "$hf_dir" \
     || die "the download from $HF_REPO failed (the lines above say why). Start the container again to continue it." 3
+  hf download "$HF_REPO" --include "configs/*" --revision "$HF_REVISION" --local-dir "$hf_dir" \
+    || die "the download of $HF_REPO/configs failed (the lines above say why). Start the container again to continue it." 3
   for f in $files; do [ -s "$hf_dir/$f" ] || die "downloaded, but $hf_dir/$f is missing or empty: check HF_FILES / HF_QUANT against the repository's file list" 3; done
 else
   say "download skipped (MODEL_DOWNLOAD=$MODEL_DOWNLOAD)"

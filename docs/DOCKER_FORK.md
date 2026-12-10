@@ -26,7 +26,7 @@ upstream's model catalogue, are described in [DOCKER.md](DOCKER.md) and are unch
 ```sh
 git clone https://github.com/tekgnosis-net/Strata.git && cd Strata     # or just download the two sample files
 cp docker-compose.yml.sample docker-compose.yml
-cp .env.sample .env                   # edit: HF_QUANT, CONFIG, API_KEY
+cp .env.sample .env                   # edit: STRATA_MODELS_DIR (tens of GB), HF_QUANT, CONFIG, API_KEY
 docker compose up -d
 docker compose logs -f                # the first start: download (resumable), trunk split, pack build, load
 ```
@@ -62,6 +62,7 @@ defaults; `docker-compose.yml.sample` forwards them. The defaults are the README
 | `MODEL_DOWNLOAD` | `auto`: download the files that are not in the volume; `never`: stop with a message if one is missing, download nothing; `always`: run the download again (files that match are skipped) | `auto` |
 | `CONFIG` | the server config: a file name from the repository's `configs/` folder, or an absolute path inside the container to your own | `strata-qwen4-gsq-<quant>-1x3090-uncensored.json` |
 | `HOST` / `PORT` | what the server listens on **inside** the container; the host side is `STRATA_BIND:STRATA_PORT` in `.env` | `0.0.0.0` / `8080` |
+| `STRATA_MODELS_DIR` | (compose only) the host folder mounted at `/models`: the download, the trunk split and the expert pack, tens of GB | `./models` next to the compose file |
 | `API_KEY` | the key clients send as `Authorization: Bearer`. Empty: no key, with a warning (fine on 127.0.0.1) | none |
 | `REPLICAS` | data-parallel replicas over several cards (`2` with `GPUS=0,1`) | one engine |
 | `GPUS` | card numbers as `nvidia-smi` lists them: `0` or `0,1` | the engine's choice |
@@ -106,6 +107,9 @@ STRATA_BATCH_WIN_MAX=24
 ```
 
 This mirrors the README's "2x RTX 3090 Continuous Batching" command. Compose's `count: all` gives the container both cards.
+The empty lines matter: an empty engine switch tells the entry point to leave that setting to the engine. The compose sample
+forwards those switches with `${VAR-default}` (no colon) so that an empty value in `.env` stays empty; `${VAR:-default}`
+would put the README's solo value back.
 
 ## Watch it and stop it
 
@@ -186,6 +190,10 @@ runtime was based on `nvidia/cuda:12.8.1-runtime-ubuntu24.04`.
 The tests for these files: `python -m pytest terminal/tests/terminal/test_docker_fork.py`.
 
 ## Troubleshooting
+
+**`HF_FILES is '# leave empty ...': an inline comment that Docker Compose kept as the value`** (or the download asks for files named
+`#`, `leave`, `empty`). Docker Compose drops a `# comment` after a value, but keeps it **as** the value when the value before it is
+empty: `CONFIG=   # note` gives `CONFIG` the text `# note`. In `.env` put every comment on its own line, as `.env.sample` does.
 
 **`MODEL_DOWNLOAD=never, but these files are not in /models/qwen4-gsq`.** Mount the folder with the files (see
 [Files you already have](#files-you-already-have)), or set `MODEL_DOWNLOAD=auto`.
