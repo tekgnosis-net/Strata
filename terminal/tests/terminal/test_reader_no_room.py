@@ -153,8 +153,9 @@ class LaunchSaysIt(unittest.TestCase):
         self.assertEqual(text, self.NEW2)
         self.assertTrue(nxt.startswith(self.STEP), nxt)
         self.assertIn(str(log), nxt)
-        self.assertNotIn("gdb", text + nxt)
-        self.assertNotIn("Exception", text + nxt)
+        said = text + nxt.replace(str(log), "")      # the log's random temp folder once spelled "tmpn9gdb1wj"
+        self.assertNotIn("gdb", said)
+        self.assertNotIn("Exception", said)
 
     def test_linux_without_a_debugger_the_backtrace_frames_follow(self):
         frames = ["/opt/strata/strata-vision(ggml_abort+0xd0) [0x55d7c4a1f0d0]", "/opt/strata/strata-vision(+0x3f1a2) [0x55d7c4a3f1a2]"]
@@ -167,9 +168,9 @@ class LaunchSaysIt(unittest.TestCase):
         self.assertEqual(text, self.NEW2)
 
     def test_windows_the_assert_is_the_last_line_and_the_exit_code_is_3(self):
-        text, nxt, _ = self.explain([ALLOC, BUFFER, ASSERT], code=3)
+        text, nxt, log = self.explain([ALLOC, BUFFER, ASSERT], code=3)
         self.assertEqual(text, self.NEW2)
-        self.assertNotIn("GGML_ASSERT", text + nxt)
+        self.assertNotIn("GGML_ASSERT", text + nxt.replace(str(log), ""))
 
     def test_the_free_memory_is_left_out_when_it_cannot_be_read(self):
         self.free.clear()
