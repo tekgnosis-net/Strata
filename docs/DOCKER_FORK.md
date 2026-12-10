@@ -160,6 +160,29 @@ reading its own. Everything else is better or equal. The n-gram table stays in R
 `/data` here, a ZFS zvol through virtio, measured 306 MB/s sequential and 0.5 ms a random 4K read, too slow to read the table
 during decode.
 
+### 256K on two cards
+
+`strata-qwen4-gsq-iq3xxs-split256k-uncensored.json` is the split config with `--max-context 262144` and `--batch 8`: the same
+KV budget spent as 8 slots of 256K instead of 16 of 128K. The maximum is a ceiling, not a cost: a short request runs at the same
+speed in either config, so the choice is only how many requests you need in flight at once against how long the longest may be.
+Its conversation cache is `--conversation-cache-mib 40960` with 24 parked conversations, sized for a dedicated inference VM: that
+is more than this 70 GB PC has free, and the engine's RAM floor (`--conversation-cache-min-free-mib`, 2,560 MiB) is what stops
+the parking. A parked 256K conversation holds about 3 GB.
+
+Measured on the same 2x RTX 3090, GSQ-RCO-IQ3_XXS, 2026-12-10, 8 requests of 200K tokens at once:
+
+| What | Measured |
+|---|---|
+| VRAM | 22.1 and 23.0 GB |
+| RAM | 17 GB at start, 40 GB with the 8 conversations parked |
+| Cold prefill, 8 prompts of 200K | the first answer starts after 96 s, the last after 446 s (about 3,600 tok/s, one prompt at a time) |
+| Warm prefill, the same prompts again | 3 to 21 s |
+| Decode with 8 streams of 200K, 1,200-token answers | 29 to 51 tok/s a stream, 229 tok/s in all |
+| Short prompts, 8 streams, 200 tokens, idle engine | 190 tok/s in all (the 128K config: 196) |
+
+Eight 200K prompts arriving together is the worst case: prefill is sequential, so the last one waits seven minutes for its first
+token. Spread out, or repeated from the conversation cache, the same prompts start in seconds.
+
 ## Watch it and stop it
 
 ```sh

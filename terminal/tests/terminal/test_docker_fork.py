@@ -195,6 +195,22 @@ class ShippedConfigs(unittest.TestCase):
         self.assertEqual(a[a.index("--conversation-cache-slots") + 1], "16")   # the engine's default of 4 parks too few for 16 slots
         self.assertEqual(a[a.index("--ple-io") + 1], "ram")   # the n-gram table stays in RAM: the disk measured 0.5 ms a 4K read
 
+    def test_the_256k_split_config_trades_slots_for_context_at_the_same_kv_budget(self):
+        import json
+        c128 = json.loads((SHIPPED_CONFIGS / "strata-qwen4-gsq-iq3xxs-split128k-uncensored.json").read_text(encoding="utf-8"))
+        c256 = json.loads((SHIPPED_CONFIGS / "strata-qwen4-gsq-iq3xxs-split256k-uncensored.json").read_text(encoding="utf-8"))
+        v = lambda cfg, flag: int(cfg["args"][cfg["args"].index(flag) + 1])   # noqa: E731
+        self.assertEqual(c256["layer_split"], "auto")
+        self.assertEqual(v(c256, "--max-context"), 262144)
+        self.assertEqual(v(c256, "--batch"), 8)
+        self.assertEqual(v(c128, "--max-context") * v(c128, "--batch"), v(c256, "--max-context") * v(c256, "--batch"),
+                         "slots x context is the KV budget; both configs fit the same two cards")
+        self.assertEqual(v(c256, "--conversation-cache-mib"), 40960)   # a dedicated inference VM: more than is free, so the engine's RAM floor is the only limit
+        self.assertGreaterEqual(v(c256, "--conversation-cache-slots"), 8)
+        rest = lambda cfg: [x for x in cfg["args"] if x not in ("--max-context", "--batch", "--conversation-cache-mib", "--conversation-cache-slots")
+                            and not x.isdigit()]   # noqa: E731
+        self.assertEqual(rest(c128), rest(c256), "the two split configs differ only in the knobs named here")
+
     def test_every_shipped_config_reaches_the_image_and_the_entry_point(self):
         names = sorted(p.name for p in SHIPPED_CONFIGS.glob("*.json"))
         self.assertTrue(names)
