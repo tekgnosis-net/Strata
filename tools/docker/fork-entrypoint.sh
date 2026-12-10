@@ -59,7 +59,10 @@ case "$PORT" in ''|*[!0-9]*) die "PORT must be a number (got '$PORT')" 2 ;; esac
 for k in HF_REPO HF_QUANT HF_FILES HF_REVISION HF_TOKEN MODEL_DOWNLOAD CONFIG HOST PORT API_KEY REPLICAS GPUS EXTRA_ARGS PACK_COMPAT_BF16 \
          STRATA_NO_ARENA_THP STRATA_GDN_SPLIT STRATA_MOE_SH9 STRATA_BATCH_WIN_MAX; do
   eval "v=\${$k-}"
-  case "$v" in "#"*) die "$k is '$v': an inline comment that Docker Compose kept as the value. In .env put the comment on its own line above $k." 2 ;; esac
+  case "$v" in "#"*)
+    case "$k" in HF_TOKEN|API_KEY) shown="starts with '#'" ;; *) shown="is '$v'" ;; esac   # a secret's value is never printed
+    die "$k $shown: an inline comment that Docker Compose kept as the value. In .env put the comment on its own line above $k." 2 ;;
+  esac
 done
 
 # the README's 1x RTX 3090 engine switches, unless the user set (or emptied) them

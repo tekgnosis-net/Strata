@@ -158,7 +158,10 @@ class Compose(unittest.TestCase):
                 self.assertNotIn("#", line, f".env.sample:{n} has an inline comment; Docker Compose keeps it as the value when the value is empty")
 
     def test_entry_point_rejects_a_value_that_is_a_kept_comment(self):
-        self.assertIn('"#"*) die', ENTRY.read_text(encoding="utf-8"))
+        body = ENTRY.read_text(encoding="utf-8")
+        self.assertIn('case "$v" in "#"*)', body)
+        self.assertIn("an inline comment that Docker Compose kept as the value", body)
+        self.assertIn("HF_TOKEN|API_KEY) shown=\"starts with '#'\"", body, "a secret's value is never printed")
 
     def test_env_sample_names_only_settings_something_reads(self):
         known = entry_settings() | {"STRATA_IMAGE", "STRATA_BIND", "STRATA_PORT", "STRATA_MODELS_DIR", "TZ",
