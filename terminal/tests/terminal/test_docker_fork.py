@@ -184,6 +184,17 @@ class ShippedConfigs(unittest.TestCase):
         self.assertIn("qwen4-gsq/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-trunk40.gguf", a)   # the volume's layout, through the /app symlink
         self.assertEqual(cfg["cwd"], ".")
 
+    def test_the_split_config_is_one_engine_over_the_cards_with_the_saved_ram_in_the_conversation_cache(self):
+        import json
+        cfg = json.loads((SHIPPED_CONFIGS / "strata-qwen4-gsq-iq3xxs-split128k-uncensored.json").read_text(encoding="utf-8"))
+        a = cfg["args"]
+        self.assertEqual(cfg["layer_split"], "auto", "the server turns this key into --layer-split: one engine, both cards")
+        self.assertEqual(a[a.index("--max-context") + 1], "131072")
+        self.assertEqual(a[a.index("--batch") + 1], "16")
+        self.assertEqual(a[a.index("--conversation-cache-mib") + 1], "24576")
+        self.assertEqual(a[a.index("--conversation-cache-slots") + 1], "16")   # the engine's default of 4 parks too few for 16 slots
+        self.assertEqual(a[a.index("--ple-io") + 1], "ram")   # the n-gram table stays in RAM: the disk measured 0.5 ms a 4K read
+
     def test_every_shipped_config_reaches_the_image_and_the_entry_point(self):
         names = sorted(p.name for p in SHIPPED_CONFIGS.glob("*.json"))
         self.assertTrue(names)

@@ -131,6 +131,35 @@ each in the answer, 2026-12-10:
 For comparison the 8K config reaches 967 tok/s in all with 32 streams: a long context makes every decode step attend over
 tens of thousands of tokens for each slot. Pick the config by what your clients send.
 
+### One engine over two cards (the layer split)
+
+`strata-qwen4-gsq-iq3xxs-split128k-uncensored.json` runs one engine across both cards instead of two replicas: the config
+has `"layer_split": "auto"`, which the server turns into `--layer-split`, and each card holds half the layers with the experts
+of those layers. Set it with `REPLICAS` empty and `GPUS=0,1`. Two things follow from the one process:
+
+- **Half the RAM.** One copy of the experts (15 GB) and one locked n-gram table (11 GB) instead of two of each: the container
+  starts at 17 GB instead of 34 GB. The config gives the saved RAM to the conversation cache, `--conversation-cache-mib 24576`
+  with `--conversation-cache-slots 16`, so a parked 128K conversation resumes without a new prefill.
+- **Twice the slots.** Each card caches 5,120 experts (5.2 GB) instead of all 10,240 (11.3 GB), and the freed VRAM holds 8
+  more 128K slots: 16 in all, where two replicas fit 4 each.
+
+Measured on the same 2x RTX 3090, GSQ-RCO-IQ3_XXS, 2026-12-10, requests of 73K tokens with 1,200-token answers:
+
+| What | Two replicas, 8 slots | One engine, split, 16 slots |
+|---|---|---|
+| RAM at start | 34 GB | 17 GB (40 GB after the tests, the conversation cache full) |
+| VRAM | 22.9 GB a card | 21.7 and 22.6 GB |
+| Decode, 8 streams | 223 tok/s in all, 32 to 59 a stream | 269 tok/s in all, 34 to 56 a stream |
+| Decode, 16 streams | does not fit | 349 tok/s in all, 23 to 33 a stream |
+| Cold prefill, 8 prompts | the last starts after 122 s (two cards in parallel) | the last starts after 150 s (one pipeline) |
+| Warm prefill | 0.3 to 9 s | 1 to 20 s |
+| Short prompts, 8 streams, 200 tokens | | 196 tok/s in all |
+
+The pipeline costs about a fifth of the cold prefill speed, because the two cards take turns on each prompt instead of each
+reading its own. Everything else is better or equal. The n-gram table stays in RAM (`--ple-io ram`) on purpose: the disk under
+`/data` here, a ZFS zvol through virtio, measured 306 MB/s sequential and 0.5 ms a random 4K read, too slow to read the table
+during decode.
+
 ## Watch it and stop it
 
 ```sh
