@@ -20,6 +20,7 @@ on:
       - engine/bench/micro/**
       - engine/third_party/**
       - tests/**
+      - terminal/tests/**
       - terminal/serve/**
       - terminal/strata.py
       - terminal/setup.py
@@ -46,6 +47,7 @@ on:
       - engine/bench/micro/**
       - engine/third_party/**
       - tests/**
+      - terminal/tests/**
       - terminal/serve/**
       - terminal/strata.py
       - terminal/setup.py
